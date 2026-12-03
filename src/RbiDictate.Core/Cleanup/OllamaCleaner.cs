@@ -46,6 +46,61 @@ public sealed class OllamaCleaner : IChatModel, IDisposable
         }
     }
 
+    /// <summary>
+    /// Downloads a model into Ollama (like <c>ollama pull</c>), reporting overall progress 0..1.
+    /// Ollama streams one JSON object per line; each layer reports its own total/completed bytes.
+    /// </summary>
+    public async Task PullAsync(CleanupSettings settings, string model, IProgress<double>? progress, CancellationToken ct = default)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, Url(settings, "/api/pull"))
+        {
+            Content = JsonContent.Create(new { model, stream = true }),
+        };
+        using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode)
+        {
+            throw new OllamaException($"Downloading {model} failed: Ollama returned {(int)response.StatusCode}");
+        }
+
+        var layers = new Dictionary<string, (long Total, long Done)>();
+        await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        using var reader = new StreamReader(stream);
+        string? line;
+        var succeeded = false;
+        while ((line = await reader.ReadLineAsync(ct).ConfigureAwait(false)) is not null)
+        {
+            if (string.IsNullOrWhiteSpace(line))
+            {
+                continue;
+            }
+            var update = JsonSerializer.Deserialize<PullUpdate>(line);
+            if (update is null)
+            {
+                continue;
+            }
+            if (!string.IsNullOrEmpty(update.Error))
+            {
+                throw new OllamaException($"Downloading {model} failed: {update.Error}");
+            }
+            if (update.Digest is { } digest && update.Total > 0)
+            {
+                layers[digest] = (update.Total, update.Completed);
+                var total = layers.Values.Sum(l => l.Total);
+                progress?.Report(total == 0 ? 0 : Math.Min(1, (double)layers.Values.Sum(l => l.Done) / total));
+            }
+            if (update.Status == "success")
+            {
+                succeeded = true;
+            }
+        }
+
+        if (!succeeded)
+        {
+            throw new OllamaException($"Downloading {model} stopped before it finished");
+        }
+        progress?.Report(1);
+    }
+
     /// <summary>Loads the model into GPU memory so the first real dictation is fast.</summary>
     public async Task WarmUpAsync(CleanupSettings settings, CancellationToken ct = default)
     {
@@ -159,6 +214,15 @@ public sealed class OllamaCleaner : IChatModel, IDisposable
     internal sealed class ChatMessageDto
     {
         [JsonPropertyName("content")] public string? Content { get; set; }
+    }
+
+    internal sealed class PullUpdate
+    {
+        [JsonPropertyName("status")] public string? Status { get; set; }
+        [JsonPropertyName("digest")] public string? Digest { get; set; }
+        [JsonPropertyName("total")] public long Total { get; set; }
+        [JsonPropertyName("completed")] public long Completed { get; set; }
+        [JsonPropertyName("error")] public string? Error { get; set; }
     }
 
     internal sealed class TagsResponse

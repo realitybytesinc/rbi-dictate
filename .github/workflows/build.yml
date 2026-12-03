@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write   # needed to attach the zip to a GitHub Release on version tags
+  contents: write   # needed to attach the installer to a GitHub Release on version tags
 
 jobs:
   build:
@@ -23,23 +23,40 @@ jobs:
         with:
           dotnet-version: 8.0.x
 
+      - name: Work out version
+        id: version
+        shell: pwsh
+        run: |
+          # v1.2.3 tag → 1.2.3; otherwise 0.<run number> so every build is newer than the last.
+          if ("${{ github.ref }}" -like "refs/tags/v*") { $v = "${{ github.ref_name }}".TrimStart('v') }
+          else { $v = "0.3.${{ github.run_number }}" }
+          "value=$v" >> $env:GITHUB_OUTPUT
+          Write-Host "Version $v"
+
       - name: Test
         run: dotnet test tests/RbiDictate.Core.Tests -c Release
 
       - name: Publish (self-contained, win-x64)
-        run: dotnet publish src/RbiDictate.App -c Release -r win-x64 --self-contained true -o publish/rbi-dictate
+        run: dotnet publish src/RbiDictate.App -c Release -r win-x64 --self-contained true -p:Version=${{ steps.version.outputs.value }} -o publish/rbi-dictate
 
-      - name: Zip
+      - name: Build installer
         shell: pwsh
-        run: Compress-Archive -Path publish/rbi-dictate -DestinationPath rbi-dictate-win-x64.zip
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          & $iscc /Qp "/DAppVersion=${{ steps.version.outputs.value }}" "/DSourceDir=..\publish\rbi-dictate" installer\rbi-dictate.iss
+          if ($LASTEXITCODE -ne 0) { throw "Installer build failed" }
+          Get-Item dist\rbi-dictate-setup.exe | Format-List Name, Length
 
       - uses: actions/upload-artifact@v4
         with:
-          name: rbi-dictate-win-x64
-          path: publish/rbi-dictate
+          name: rbi-dictate-setup
+          path: dist/rbi-dictate-setup.exe
           retention-days: 30
 
-      - name: Attach to release (version tags only)
+      - name: Attach installer to release (version tags only)
         if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         env:
@@ -47,4 +64,4 @@ jobs:
         run: |
           gh release view "${{ github.ref_name }}" 2>$null
           if ($LASTEXITCODE -ne 0) { gh release create "${{ github.ref_name }}" --generate-notes }
-          gh release upload "${{ github.ref_name }}" rbi-dictate-win-x64.zip --clobber
+          gh release upload "${{ github.ref_name }}" dist/rbi-dictate-setup.exe --clobber

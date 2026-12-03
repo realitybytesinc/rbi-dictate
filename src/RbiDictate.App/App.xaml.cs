@@ -47,7 +47,7 @@ public partial class App : Application
         Log.Info("Starting rbi-dictate");
 
         _tray = new TrayIcon();
-        _store = new SettingsStore(AppPaths.SettingsFile);
+        _store = new SettingsStore(AppPaths.SettingsFile, AppPaths.CompanyDefaultsFile);
         LoadSettings(initial: true);
 
         _overlay = new OverlayWindow();
@@ -133,96 +133,205 @@ public partial class App : Application
         }
     }
 
+    private string _speechStatus = "";
+    private string _aiStatus = "";
+
+    private void SetSpeechStatus(string status) { _speechStatus = status; RefreshStatus(); }
+    private void SetAiStatus(string status) { _aiStatus = status; RefreshStatus(); }
+    private void RefreshStatus() =>
+        _tray!.SetStatus(string.Join(" · ", new[] { _speechStatus, _aiStatus }.Where(s => s.Length > 0)));
+
+    /// <summary>
+    /// Startup: on first run pick models for this PC's hardware, then (in parallel) get the speech model
+    /// downloaded and loaded, and get Ollama installed, running and stocked with the cleanup model.
+    /// </summary>
     private async Task InitializeModelsAsync()
     {
-        await LoadWhisperAsync();
-        await CheckOllamaAsync();
+        var firstRun = !_settings.AutoSetupDone;
+        if (firstRun)
+        {
+            var profile = await ChooseModelsForHardwareAsync();
+            _tray!.Notify("Setting up rbi-dictate",
+                $"Downloading the speech and AI models for this PC ({profile.Description}). This can take several minutes; you'll get a notification when it's ready.");
+            _overlay!.SetState(OverlayState.Message, "Setting up dictation — this can take a few minutes");
+        }
+
+        var speech = LoadWhisperAsync();
+        var cleanup = EnsureCleanupAsync();
+        await Task.WhenAll(speech, cleanup);
+        var speechOk = await speech;
+        var cleanupProblem = await cleanup;
+
+        if (!speechOk)
+        {
+            return; // LoadWhisperAsync already told the user
+        }
+
+        if (firstRun)
+        {
+            _settings.AutoSetupDone = true;
+            SaveSettings();
+        }
+
+        SetAiStatus("");
+        SetSpeechStatus($"Ready ({_transcriber!.RuntimeName}) — hold {_settings.Hotkey} to dictate");
+
+        if (_transcriber.IsOnCpu && _settings.Whisper.UseGpu)
+        {
+            _tray!.Notify("Speech is running on the CPU (slow)",
+                "The GPU couldn't be used, so transcription will be slow. Update the NVIDIA driver, or install the CUDA 13 toolkit, then restart rbi-dictate.",
+                ToolTipIcon.Warning);
+        }
+        else if (cleanupProblem is not null)
+        {
+            _tray!.Notify("Ready, without AI cleanup",
+                $"Hold {_settings.Hotkey} and talk (plain transcripts for now). AI cleanup: {cleanupProblem}",
+                ToolTipIcon.Warning);
+        }
+        else
+        {
+            _tray!.Notify("rbi-dictate is ready", $"Hold {_settings.Hotkey} and talk. Tap it for hands-free. Esc cancels.");
+        }
     }
 
-    private async Task LoadWhisperAsync()
+    private async Task<Core.Setup.ModelProfile> ChooseModelsForHardwareAsync()
+    {
+        SetSpeechStatus("Checking this PC's graphics card…");
+        var gpu = await Setup.GpuDetector.DetectNvidiaAsync();
+        var profile = Core.Setup.ModelProfile.For(gpu);
+
+        _settings.Whisper.Model = profile.WhisperModel;
+        _settings.Whisper.UseGpu = profile.UseGpu;
+        _settings.Cleanup.Model = profile.CleanupModel;
+        SaveSettings();
+
+        Log.Info($"First run: GPU={(gpu is null ? "none" : $"{gpu.Name} ({gpu.VramMb} MB)")} → profile {profile.Name} " +
+                 $"(whisper {profile.WhisperModel}, cleanup {profile.CleanupModel})");
+        return profile;
+    }
+
+    /// <returns>True if the speech model is loaded and ready.</returns>
+    private async Task<bool> LoadWhisperAsync()
     {
         var whisper = _settings.Whisper;
         try
         {
-            _tray!.SetStatus("Loading speech model…");
-            var progress = new Progress<double>(p => _tray.SetStatus($"Downloading speech model… {p:P0}"));
+            SetSpeechStatus("Loading speech model…");
+            var progress = new Progress<double>(p => SetSpeechStatus($"Downloading speech model {p:P0}"));
             var path = await WhisperTranscriber.EnsureModelAsync(AppPaths.ModelsDir, whisper.Model, progress, CancellationToken.None);
 
-            _tray.SetStatus("Loading speech model…");
+            SetSpeechStatus("Loading speech model…");
             await Task.Run(() => _transcriber!.Load(path, whisper));
 
             // Warm-up: the first inference compiles GPU kernels; do it now rather than on the user's first dictation.
             await Task.Run(() => _transcriber!.TranscribeAsync(new float[WhisperTranscriber.SampleRate], null));
 
             Log.Info($"Whisper model {whisper.Model} loaded on {_transcriber!.RuntimeName}");
-            _tray.SetStatus($"Ready ({_transcriber.RuntimeName}) — hold {_settings.Hotkey} to dictate");
-            if (_transcriber.IsOnCpu && whisper.UseGpu)
-            {
-                _tray.Notify("Speech is running on the CPU (slow)",
-                    "The GPU couldn't be used, so transcription will be slow. Update your NVIDIA driver, or install the CUDA 13 toolkit, then restart rbi-dictate. See the log for details.",
-                    ToolTipIcon.Warning);
-            }
-            else
-            {
-                _tray.Notify("rbi-dictate is ready", $"Hold {_settings.Hotkey} and talk. Tap it for hands-free. Esc cancels.");
-            }
+            SetSpeechStatus($"Speech ready ({_transcriber.RuntimeName})");
+            return true;
         }
         catch (Exception ex)
         {
             Log.Error("Speech model failed to load", ex);
-            _tray!.SetStatus("Speech model failed to load — see log");
-            _tray.Notify("Speech model problem", ex.Message, ToolTipIcon.Error);
+            SetSpeechStatus("Speech model failed to load — see log");
+            _tray!.Notify("Speech model problem", ex.Message, ToolTipIcon.Error);
+            return false;
         }
     }
 
     /// <summary>
-    /// Checks Ollama at startup. Ollama often starts after rbi-dictate when Windows signs in, so keep trying
-    /// quietly for two minutes before warning.
+    /// Makes sure AI cleanup can run: Ollama installed (if allowed), running, with the model downloaded and loaded.
+    /// Ollama often starts a little after rbi-dictate at sign-in, so be patient before starting it ourselves.
     /// </summary>
-    private async Task CheckOllamaAsync()
+    /// <returns>Null when cleanup is ready, otherwise a short description of the problem.</returns>
+    private async Task<string?> EnsureCleanupAsync()
     {
         var cleanup = _settings.Cleanup;
         if (!cleanup.Enabled)
         {
-            return;
-        }
-
-        OllamaCleaner.Status status = await _ollama!.CheckAsync(cleanup);
-        for (var attempt = 0; !status.ServerReachable && attempt < 12; attempt++)
-        {
-            await Task.Delay(TimeSpan.FromSeconds(10));
-            status = await _ollama.CheckAsync(cleanup);
-        }
-
-        var problem = DescribeProblem(status, cleanup);
-        if (problem is not null)
-        {
-            Log.Info("Ollama check: " + problem);
-            _tray!.Notify("AI cleanup isn't available", problem + " Until then you'll get plain transcripts. Right-click the tray icon → Test AI cleanup to re-check.", ToolTipIcon.Warning);
-            return;
+            return null;
         }
 
         try
         {
+            var status = await _ollama!.CheckAsync(cleanup);
+            if (!status.ServerReachable)
+            {
+                var installDir = Setup.OllamaInstaller.FindInstallDir();
+                if (installDir is null && cleanup.AutoInstall)
+                {
+                    SetAiStatus("Installing AI engine…");
+                    Log.Info("Ollama not found; installing it");
+                    await Setup.OllamaInstaller.InstallAsync(new Progress<double>(p => SetAiStatus($"Downloading AI engine {p:P0}")));
+                    installDir = Setup.OllamaInstaller.FindInstallDir();
+                    Log.Info("Ollama installed at " + (installDir ?? "(not found after install)"));
+                }
+                else if (installDir is null)
+                {
+                    return DescribeProblem(status, cleanup);
+                }
+
+                SetAiStatus("Starting AI engine…");
+                status = await WaitForOllamaAsync(cleanup, TimeSpan.FromSeconds(20));
+                if (!status.ServerReachable && installDir is not null)
+                {
+                    Log.Info("Starting Ollama from " + installDir);
+                    Setup.OllamaInstaller.Start(installDir);
+                    status = await WaitForOllamaAsync(cleanup, TimeSpan.FromSeconds(90));
+                }
+            }
+
+            if (status.ServerReachable && !status.ModelInstalled && cleanup.AutoInstall)
+            {
+                Log.Info($"Downloading cleanup model {cleanup.Model}");
+                await _ollama.PullAsync(cleanup, cleanup.Model, new Progress<double>(p => SetAiStatus($"Downloading AI model {p:P0}")));
+                status = await _ollama.CheckAsync(cleanup);
+            }
+
+            var problem = DescribeProblem(status, cleanup);
+            if (problem is not null)
+            {
+                Log.Info("Cleanup setup: " + problem);
+                SetAiStatus("AI cleanup unavailable");
+                return problem;
+            }
+
+            SetAiStatus("Loading AI model…");
             await _ollama.WarmUpAsync(cleanup);
-            Log.Info($"Ollama model {cleanup.Model} warmed up");
+            Log.Info($"Ollama model {cleanup.Model} ready");
+            SetAiStatus("");
+            return null;
         }
         catch (Exception ex)
         {
-            Log.Error("Ollama warm-up failed", ex);
+            Log.Error("AI cleanup setup failed", ex);
+            SetAiStatus("AI cleanup unavailable");
+            return ex.Message;
         }
+    }
+
+    private async Task<OllamaCleaner.Status> WaitForOllamaAsync(CleanupSettings cleanup, TimeSpan howLong)
+    {
+        var deadline = DateTime.UtcNow + howLong;
+        var status = await _ollama!.CheckAsync(cleanup);
+        while (!status.ServerReachable && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(3));
+            status = await _ollama.CheckAsync(cleanup);
+        }
+        return status;
     }
 
     private static string? DescribeProblem(OllamaCleaner.Status status, CleanupSettings cleanup)
     {
         if (!status.ServerReachable)
         {
-            return $"Can't reach Ollama at {cleanup.OllamaUrl} ({status.Error}). Is Ollama installed and running (llama icon in the tray)?";
+            return $"Can't reach the AI engine (Ollama) at {cleanup.OllamaUrl}: {status.Error}. Restart rbi-dictate to set it up again.";
         }
         if (!status.ModelInstalled)
         {
             var installed = status.InstalledModels.Count == 0 ? "none" : string.Join(", ", status.InstalledModels);
-            return $"The model '{cleanup.Model}' isn't installed (installed: {installed}). Run: ollama pull {cleanup.Model}";
+            return $"The model '{cleanup.Model}' isn't downloaded (have: {installed}). Restart rbi-dictate to download it, or run: ollama pull {cleanup.Model}";
         }
         return null;
     }
@@ -284,11 +393,15 @@ public partial class App : Application
         else
         {
             _transcriber.Configure(newWhisper);
-            _tray!.SetStatus($"Ready — hold {_settings.Hotkey} to dictate");
         }
 
-        await CheckOllamaAsync();
-        _overlay?.SetState(OverlayState.Message, "Settings reloaded");
+        var problem = await EnsureCleanupAsync();
+        SetAiStatus(problem is null ? "" : "AI cleanup unavailable");
+        if (_transcriber!.IsLoaded)
+        {
+            SetSpeechStatus($"Ready ({_transcriber.RuntimeName}) — hold {_settings.Hotkey} to dictate");
+        }
+        _overlay?.SetState(OverlayState.Message, problem is null ? "Settings reloaded" : "Settings reloaded — AI cleanup unavailable");
     }
 
     protected override void OnExit(ExitEventArgs e)

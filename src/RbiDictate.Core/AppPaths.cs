@@ -14,5 +14,8 @@ public static class AppPaths
     public static string SettingsFile => Path.Combine(ConfigDir, "settings.json");
     public static string HistoryFile => Path.Combine(ConfigDir, "history.jsonl");
     public static string ModelsDir => Path.Combine(LocalDir, "models");
+    /// <summary>Optional company-wide starting settings shipped by the installer, next to rbi-dictate.exe.</summary>
+    public static string CompanyDefaultsFile => Path.Combine(AppContext.BaseDirectory, "company-defaults.json");
+
     public static string LogFile => Path.Combine(LocalDir, "logs", "rbi-dictate.log");
 }

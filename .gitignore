@@ -430,3 +430,7 @@ models/
 *.gguf
 *.bin
 *.onnx
+
+# Installer output
+dist/
+publish/

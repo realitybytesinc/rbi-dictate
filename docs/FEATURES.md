@@ -23,4 +23,7 @@
 | 19 | Stats | Words dictated, WPM, top apps (local only) | v2 | ⬜ |
 | 20 | Shared dictionary/snippets | Export/import JSON or sync folder for a team | v2 | ⬜ |
 
+| 21 | One-click installer | Per-user setup.exe; first run picks models by GPU, installs Ollama, downloads models; silent mode for RMM | v1 | ✅ v0.3 |
+| 22 | Company defaults | Shared dictionary/snippets/styles shipped with the installer | v1 | ✅ v0.3 |
+
 Deliberately out of scope (cloud features of the original): account sync, meeting notetaker, mobile apps.

@@ -1,0 +1,47 @@
+// Starting settings for every new rbi-dictate user at Reality Bytes.
+// The installer puts this next to rbi-dictate.exe; it's used once, to create each person's
+// %APPDATA%\rbi-dictate\settings.json. Anything not listed here uses the built-in default.
+// Edit, commit, and the next installer build includes it.
+{
+  // Names and jargon to always spell exactly like this.
+  "dictionary": [
+    "Reality Bytes",
+    "AtlasPSA",
+    "Warp RMM",
+    "Microsoft 365",
+    "Entra ID",
+    "Intune",
+    "SharePoint",
+    "OneDrive"
+  ],
+
+  // Words Whisper tends to mishear → what they should be.
+  "replacements": {
+    "reality bites": "Reality Bytes",
+    "atlas psa": "AtlasPSA",
+    "warp rmm": "Warp RMM",
+    "into you": "Intune"
+  },
+
+  // Say the phrase on its own (optionally starting with "insert") to paste the text.
+  "snippets": {},
+
+  // Process name → Formal, Casual, Neutral or Raw (no AI). Others use defaultStyle.
+  "appStyles": {
+    "outlook": "Formal",
+    "olk": "Formal",
+    "winword": "Formal",
+    "ms-teams": "Casual",
+    "teams": "Casual",
+    "slack": "Casual",
+    "windowsterminal": "Raw",
+    "cmd": "Raw",
+    "powershell": "Raw",
+    "pwsh": "Raw"
+  }
+
+  // To force the same models on every PC instead of auto-picking by graphics card, add:
+  //   "autoSetupDone": true,
+  //   "whisper": { "model": "ggml-small.en.bin", "useGpu": false },
+  //   "cleanup": { "model": "qwen3:1.7b" }
+}

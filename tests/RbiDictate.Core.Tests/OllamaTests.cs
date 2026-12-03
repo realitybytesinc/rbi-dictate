@@ -111,10 +111,10 @@ public class OllamaTests
             Assert.Equal("12h", settings.Cleanup.KeepAlive);
             Assert.Equal("qwen3:14b", settings.Cleanup.Model);
             Assert.Equal("Jabra", settings.Microphone);
-            Assert.Contains("\"SettingsVersion\": 2", File.ReadAllText(path));
+            Assert.Contains($"\"SettingsVersion\": {AppSettings.CurrentVersion}", File.ReadAllText(path));
 
             // Already-upgraded files aren't touched again.
-            File.WriteAllText(path, """{ "settingsVersion": 2, "cleanup": { "keepAlive": "60m" } }""");
+            File.WriteAllText(path, """{ "settingsVersion": 3, "cleanup": { "keepAlive": "60m" } }""");
             Assert.Equal("60m", new SettingsStore(path).Load().Cleanup.KeepAlive);
         }
         finally

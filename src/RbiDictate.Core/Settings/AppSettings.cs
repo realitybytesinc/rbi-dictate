@@ -27,10 +27,16 @@ public enum InsertMode
 
 public sealed class AppSettings
 {
-    public const int CurrentVersion = 2;
+    public const int CurrentVersion = 3;
 
     /// <summary>Settings file format version, used to upgrade old defaults. Don't edit.</summary>
     public int SettingsVersion { get; set; } = CurrentVersion;
+
+    /// <summary>
+    /// False until first-run setup has picked models for this PC's hardware and installed what's needed.
+    /// Set to true in company-defaults.json to force the models listed there on every PC.
+    /// </summary>
+    public bool AutoSetupDone { get; set; }
 
     /// <summary>
     /// Push-to-talk chord. Modifiers: Ctrl, Win, Alt, Shift (either side) or LCtrl/RCtrl/LWin/RWin/LAlt/RAlt/LShift/RShift.
@@ -133,6 +139,9 @@ public sealed class CleanupSettings
 {
     /// <summary>Turn the AI cleanup step on/off. Off = Whisper output only.</summary>
     public bool Enabled { get; set; } = true;
+
+    /// <summary>If Ollama isn't installed, download and install it automatically (no admin needed), then download the model.</summary>
+    public bool AutoInstall { get; set; } = true;
 
     /// <summary>Local Ollama server.</summary>
     public string OllamaUrl { get; set; } = "http://127.0.0.1:11434";

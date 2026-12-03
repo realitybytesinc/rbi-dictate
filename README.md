@@ -15,18 +15,32 @@ A small pill at the bottom of the screen shows when it's listening (red, with a 
 
 The AI cleanup removes "um"s and "uh"s, keeps only your correction when you change your mind mid-sentence ("Tuesday, no wait, Friday" → "Friday"), fixes punctuation, turns spoken lists into real lists, and adjusts tone per app: formal in Outlook and Word, casual in Teams and Slack, untouched in terminals.
 
-## Setup (one time)
+## Installing
 
-1. **Download the app.** Get the latest `rbi-dictate-win-x64` build from this repo's [Actions](../../actions/workflows/build.yml) tab (pick the newest green run → *Artifacts*), or from [Releases](../../releases) once a version is tagged. Unzip it anywhere, e.g. `C:\Tools\rbi-dictate`.
-2. **Install Ollama** (runs the cleanup AI locally) from <https://ollama.com/download>, then in a terminal:
-   ```
-   ollama pull qwen3:8b
-   ```
-3. **Run `rbi-dictate.exe`.** On first launch it downloads the speech model (about 870 MB, one time) to `%LOCALAPPDATA%\rbi-dictate\models`. The tray tooltip shows progress, and you'll get a "ready" notification.
-4. **Optional, for maximum speed:** install the [NVIDIA CUDA Toolkit 13](https://developer.nvidia.com/cuda-downloads). Without it the app uses your NVIDIA GPU through Vulkan instead, which is still fast. The log shows which one loaded (`runtime=Cuda` or `runtime=Vulkan`).
-5. **Optional, start with Windows:** press `Win` + `R`, type `shell:startup`, and put a shortcut to `rbi-dictate.exe` in that folder.
+### For staff
+Run **`rbi-dictate-setup.exe`** and click through (no admin rights needed). That's it. The app starts, and on its first run it:
 
-Windows SmartScreen may warn about an unrecognised app the first time because the build isn't code-signed; choose *More info → Run anyway*.
+1. Checks the PC's graphics card and picks models to match:
+   - NVIDIA with 10 GB+ video memory: large speech model + `qwen3:8b` cleanup (best quality)
+   - NVIDIA with 6–10 GB: large speech model (lighter) + `qwen3:4b`
+   - No NVIDIA GPU: small speech model + `qwen3:1.7b`, both on the CPU
+2. Installs the local AI engine ([Ollama](https://ollama.com)) if it isn't already there. It downloads the official installer and only runs it if Windows confirms it's signed by Ollama.
+3. Downloads the speech and AI models (roughly 1–7 GB depending on the PC, one time), showing progress on the tray icon's tooltip.
+4. Shows a "ready" notification. Then hold `Ctrl` + `Win` and talk.
+
+### For IT (deploying to many PCs)
+- Get `rbi-dictate-setup.exe` from this repo's [Releases](../../releases) (push a tag like `v0.3.0` to make one) or the newest successful [build](../../actions/workflows/build.yml) run's artifacts. The repo is private, so host the installer somewhere staff can reach (file share, SharePoint, or your RMM's file store).
+- Silent install, run **as the signed-in user** (it installs per user, so running it as SYSTEM would install for the wrong account):
+  ```
+  rbi-dictate-setup.exe /VERYSILENT /SUPPRESSMSGBOXES
+  ```
+  Add `/MERGETASKS="!startup"` to skip starting with Windows. Silent uninstall: `"%LOCALAPPDATA%\Programs\rbi-dictate\unins000.exe" /VERYSILENT`.
+- **Company defaults:** `installer/company-defaults.json` holds the starting dictionary, misheard-word fixes, snippets and per-app styles for every new user. Edit it and the next build ships it. It's only applied when someone's settings are first created; after that, their own `settings.json` wins.
+- Re-running a newer installer upgrades in place and keeps everyone's settings and downloaded models.
+- PCs need internet access on first run (ollama.com, huggingface.co, and Ollama's model registry) to download the engine and models. After that everything runs offline.
+- The installer isn't code-signed yet, so Windows SmartScreen may warn the first time (*More info → Run anyway*). Signing it with a code-signing certificate removes that.
+
+Optional, for the fastest speech on NVIDIA PCs: install the [CUDA 13 toolkit](https://developer.nvidia.com/cuda-downloads). Without it the app still uses the GPU through Vulkan.
 
 ## Settings
 
@@ -37,8 +51,8 @@ Right-click the tray icon → **Edit settings…** opens `%APPDATA%\rbi-dictate\
 | `hotkey` | `Ctrl+Win` | e.g. `Ctrl+Alt+Space`, `F9`, `RAlt` |
 | `microphone` | *(Windows default)* | Part of the device name, e.g. `Jabra`. Easier from the tray menu |
 | `inputGain` | `1.0` | Raise to `2.0`–`3.0` if you speak quietly |
-| `whisper.model` | `ggml-large-v3-turbo-q8_0.bin` | `ggml-small.en.bin` for PCs without a good GPU |
-| `cleanup.model` | `qwen3:8b` | Any Ollama model; `qwen3:14b` for better rewrites, `llama3.2:3b` for low-end PCs |
+| `whisper.model` | picked for the PC | `ggml-small.en.bin` for PCs without a good GPU |
+| `cleanup.model` | picked for the PC | Any Ollama model; `qwen3:14b` for better rewrites, `llama3.2:3b` for low-end PCs |
 | `dictionary` | | Names and jargon to always spell right |
 | `replacements` | | `"misheard": "Correct"` pairs |
 | `snippets` | | `"trigger phrase": "text to insert"` |

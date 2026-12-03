@@ -8,6 +8,7 @@
     <RootNamespace>RbiDictate.App</RootNamespace>
     <AssemblyName>rbi-dictate</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>rbi-dictate.ico</ApplicationIcon>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>false</SelfContained>
     <!-- Lets the project compile on Linux/macOS CI too (it only runs on Windows). -->

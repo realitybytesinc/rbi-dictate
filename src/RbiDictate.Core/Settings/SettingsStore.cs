@@ -3,8 +3,11 @@ using System.Text.Json.Serialization;
 
 namespace RbiDictate.Core.Settings;
 
-/// <summary>Loads and saves settings.json. A missing file is created with defaults so users can edit it.</summary>
-public sealed class SettingsStore(string path)
+/// <summary>
+/// Loads and saves settings.json. A missing file is created from the company defaults file
+/// (company-defaults.json next to the app, if present) or built-in defaults, so users can edit it.
+/// </summary>
+public sealed class SettingsStore(string path, string? companyDefaultsPath = null)
 {
     internal static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -21,7 +24,9 @@ public sealed class SettingsStore(string path)
     {
         if (!File.Exists(Path))
         {
-            var defaults = new AppSettings();
+            var defaults = LoadCompanyDefaults() ?? new AppSettings();
+            defaults.SettingsVersion = AppSettings.CurrentVersion;
+            defaults.AppStyles = CaseInsensitive(defaults.AppStyles);
             Save(defaults);
             return defaults;
         }
@@ -35,14 +40,36 @@ public sealed class SettingsStore(string path)
             Save(settings);
         }
 
-        // JSON deserialization replaces the dictionary, losing the case-insensitive comparer.
+        settings.AppStyles = CaseInsensitive(settings.AppStyles);
+        return settings;
+    }
+
+    private AppSettings? LoadCompanyDefaults()
+    {
+        if (companyDefaultsPath is null || !File.Exists(companyDefaultsPath))
+        {
+            return null;
+        }
+        // A broken company file shouldn't stop the app; fall back to built-in defaults.
+        try
+        {
+            return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(companyDefaultsPath), JsonOptions);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    // JSON deserialization replaces the dictionary, losing the case-insensitive comparer.
+    private static Dictionary<string, DictationStyle> CaseInsensitive(Dictionary<string, DictationStyle> appStyles)
+    {
         var styles = new Dictionary<string, DictationStyle>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (app, style) in settings.AppStyles)
+        foreach (var (app, style) in appStyles)
         {
             styles[app.Trim().Replace(".exe", "", StringComparison.OrdinalIgnoreCase)] = style;
         }
-        settings.AppStyles = styles;
-        return settings;
+        return styles;
     }
 
     private static int FileVersion(string json)
@@ -67,6 +94,11 @@ public sealed class SettingsStore(string path)
             var c = settings.Cleanup;
             if (c.OllamaUrl.Trim().TrimEnd('/') == "http://localhost:11434") c.OllamaUrl = "http://127.0.0.1:11434";
             if (c.KeepAlive == "60m") c.KeepAlive = "12h";
+        }
+        if (fromVersion < 3)
+        {
+            // Existing installs already have models chosen by hand; don't re-pick them.
+            settings.AutoSetupDone = true;
         }
         settings.SettingsVersion = AppSettings.CurrentVersion;
     }
