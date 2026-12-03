@@ -34,3 +34,14 @@
 - `settings.json`, `dictionary.json`, `snippets.json`, `styles.json`
 - `history.db` (SQLite), optional, with retention setting
 - Models in `%LOCALAPPDATA%\rbi-dictate\models`, downloaded on first run
+
+## Default model profile (primary laptop: NVIDIA GPU, 16 GB VRAM)
+| Role | Model | Approx. VRAM |
+|---|---|---|
+| Speech-to-text | Whisper `large-v3-turbo` (q8_0), CUDA backend | ~1.5–2 GB |
+| Cleanup LLM | Qwen3 8B Instruct, Q4_K_M (Ollama, CUDA) | ~6 GB |
+| Headroom | Other apps, KV cache, Windows | ~8 GB |
+
+- Optional "Quality" profile: 14B-class cleanup model at Q4 (~9–10 GB) for Command Mode rewrites.
+- Optional "Light" profile for other PCs: Whisper `small.en` + 3–4B cleanup model (runs on CPU or a 4–6 GB GPU).
+- Both models load at app start and stay resident; run one warm-up inference so the first dictation isn't slow.
