@@ -233,6 +233,8 @@ internal sealed class DictationController : IDisposable
                      $"stt={sttMs}ms cleanup={result.CleanupMs}ms total={total.ElapsedMilliseconds}ms runtime={_transcriber.RuntimeName}" +
                      (result.Note is null ? "" : $" note=\"{result.Note}\""));
 
+            _tray.SetStatus($"Last: speech {sttMs / 1000.0:0.0}s · cleanup {(result.CleanupMs > 0 ? $"{result.CleanupMs / 1000.0:0.0}s" : "skipped")} · total {total.ElapsedMilliseconds / 1000.0:0.0}s ({_transcriber.RuntimeName})");
+
             if (result.Source == TextSource.Empty)
             {
                 _overlay.SetState(OverlayState.Message, "Didn't catch that");
@@ -242,7 +244,7 @@ internal sealed class DictationController : IDisposable
             if (result.Source == TextSource.CleanupFallback && !_warnedCleanupProblem)
             {
                 _warnedCleanupProblem = true;
-                _tray.Notify("AI cleanup skipped", (result.Note ?? "Cleanup failed") + ". Inserted the plain transcript instead. Is Ollama running?",
+                _tray.Notify("AI cleanup skipped", (result.Note ?? "Cleanup failed") + ". Inserted the plain transcript. Tray menu → Test AI cleanup for details.",
                     System.Windows.Forms.ToolTipIcon.Warning);
             }
 

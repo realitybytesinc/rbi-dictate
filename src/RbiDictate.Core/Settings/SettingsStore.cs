@@ -29,6 +29,12 @@ public sealed class SettingsStore(string path)
         var json = File.ReadAllText(Path);
         var settings = JsonSerializer.Deserialize<AppSettings>(json, JsonOptions) ?? new AppSettings();
 
+        if (FileVersion(json) < AppSettings.CurrentVersion)
+        {
+            Upgrade(settings, FileVersion(json));
+            Save(settings);
+        }
+
         // JSON deserialization replaces the dictionary, losing the case-insensitive comparer.
         var styles = new Dictionary<string, DictationStyle>(StringComparer.OrdinalIgnoreCase);
         foreach (var (app, style) in settings.AppStyles)
@@ -37,6 +43,32 @@ public sealed class SettingsStore(string path)
         }
         settings.AppStyles = styles;
         return settings;
+    }
+
+    private static int FileVersion(string json)
+    {
+        using var doc = JsonDocument.Parse(json, new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
+        foreach (var property in doc.RootElement.EnumerateObject())
+        {
+            if (property.Name.Equals(nameof(AppSettings.SettingsVersion), StringComparison.OrdinalIgnoreCase) &&
+                property.Value.TryGetInt32(out var version))
+            {
+                return version;
+            }
+        }
+        return 1;
+    }
+
+    /// <summary>Moves settings that still hold an old default to the new default. Values the user changed are kept.</summary>
+    internal static void Upgrade(AppSettings settings, int fromVersion)
+    {
+        if (fromVersion < 2)
+        {
+            var c = settings.Cleanup;
+            if (c.OllamaUrl.Trim().TrimEnd('/') == "http://localhost:11434") c.OllamaUrl = "http://127.0.0.1:11434";
+            if (c.KeepAlive == "60m") c.KeepAlive = "12h";
+        }
+        settings.SettingsVersion = AppSettings.CurrentVersion;
     }
 
     public void Save(AppSettings settings)

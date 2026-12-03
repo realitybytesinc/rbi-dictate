@@ -23,6 +23,9 @@ public sealed class WhisperTranscriber : IDisposable
 
     public bool IsLoaded => _factory is not null;
 
+    /// <summary>True when whisper.cpp fell back to the CPU, which is several times slower for the large model.</summary>
+    public bool IsOnCpu => RuntimeOptions.LoadedLibrary == RuntimeLibrary.Cpu;
+
     /// <summary>Known downloadable models, by file name.</summary>
     private static readonly Dictionary<string, (GgmlType Type, QuantizationType Quant)> KnownModels = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -79,7 +82,12 @@ public sealed class WhisperTranscriber : IDisposable
         RuntimeOptions.RuntimeLibraryOrder = RuntimeOrder(settings.UseGpu);
 
         _factory?.Dispose();
-        _factory = WhisperFactory.FromPath(modelPath, new WhisperFactoryOptions { UseGpu = settings.UseGpu });
+        _factory = WhisperFactory.FromPath(modelPath, new WhisperFactoryOptions
+        {
+            UseGpu = settings.UseGpu,
+            // Flash attention noticeably speeds up the GPU encoder.
+            UseFlashAttention = settings.UseGpu,
+        });
         _settings = settings;
     }
 

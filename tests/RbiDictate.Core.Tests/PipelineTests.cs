@@ -116,7 +116,7 @@ public class PipelineTests
         var reply = await ollama.CompleteAsync(new CleanupSettings(), [new("user", "hi")], CancellationToken.None);
 
         Assert.Equal("Hi.", reply);
-        Assert.Equal("http://localhost:11434/api/chat", handler.RequestUri!.ToString());
+        Assert.Equal("http://127.0.0.1:11434/api/chat", handler.RequestUri!.ToString());
         using var doc = JsonDocument.Parse(handler.RequestBody!);
         Assert.Equal("qwen3:8b", doc.RootElement.GetProperty("model").GetString());
         Assert.False(doc.RootElement.GetProperty("stream").GetBoolean());

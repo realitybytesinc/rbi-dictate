@@ -27,6 +27,11 @@ public enum InsertMode
 
 public sealed class AppSettings
 {
+    public const int CurrentVersion = 2;
+
+    /// <summary>Settings file format version, used to upgrade old defaults. Don't edit.</summary>
+    public int SettingsVersion { get; set; } = CurrentVersion;
+
     /// <summary>
     /// Push-to-talk chord. Modifiers: Ctrl, Win, Alt, Shift (either side) or LCtrl/RCtrl/LWin/RWin/LAlt/RAlt/LShift/RShift.
     /// Optionally one other key, e.g. "Ctrl+Win", "Ctrl+Alt+Space", "F9", "RAlt".
@@ -130,13 +135,16 @@ public sealed class CleanupSettings
     public bool Enabled { get; set; } = true;
 
     /// <summary>Local Ollama server.</summary>
-    public string OllamaUrl { get; set; } = "http://localhost:11434";
+    public string OllamaUrl { get; set; } = "http://127.0.0.1:11434";
 
     /// <summary>Ollama model tag. Install with: ollama pull qwen3:8b</summary>
     public string Model { get; set; } = "qwen3:8b";
 
-    /// <summary>How long Ollama keeps the model loaded in GPU memory between dictations (Ollama duration, e.g. "60m", "-1" = forever).</summary>
-    public string KeepAlive { get; set; } = "60m";
+    /// <summary>
+    /// How long Ollama keeps the model loaded in GPU memory between dictations (Ollama duration, e.g. "60m", "-1" = forever).
+    /// Reloading an unloaded model takes several seconds, so keep it loaded through the working day.
+    /// </summary>
+    public string KeepAlive { get; set; } = "12h";
 
     /// <summary>If cleanup takes longer than this, insert the un-cleaned text instead.</summary>
     public int TimeoutSeconds { get; set; } = 12;

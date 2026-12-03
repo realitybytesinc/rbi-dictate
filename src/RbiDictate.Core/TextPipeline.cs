@@ -81,9 +81,9 @@ public sealed class TextPipeline(IChatModel? chatModel)
         {
             return new TextResult(transcript, TextSource.CleanupFallback, style, sw.ElapsedMilliseconds, "AI cleanup timed out");
         }
-        catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException)
+        catch (Exception ex) when (ex is HttpRequestException or OllamaException or System.Text.Json.JsonException)
         {
-            return new TextResult(transcript, TextSource.CleanupFallback, style, sw.ElapsedMilliseconds, "AI cleanup unavailable: " + ex.Message);
+            return new TextResult(transcript, TextSource.CleanupFallback, style, sw.ElapsedMilliseconds, "AI cleanup failed: " + ex.Message);
         }
     }
 }

@@ -5,18 +5,26 @@ using RbiDictate.Core.Settings;
 
 namespace RbiDictate.Core.Cleanup;
 
-/// <summary>Talks to a local Ollama server (http://localhost:11434). Nothing leaves the machine.</summary>
+public sealed class OllamaException(string message) : Exception(message);
+
+/// <summary>Talks to a local Ollama server (http://127.0.0.1:11434). Nothing leaves the machine.</summary>
 public sealed class OllamaCleaner : IChatModel, IDisposable
 {
     private readonly HttpClient _http;
+    private readonly TimeProvider _clock;
+    private DateTimeOffset _skipUntil = DateTimeOffset.MinValue;
 
-    public OllamaCleaner(HttpMessageHandler? handler = null)
+    /// <summary>After a failed connection, skip Ollama for this long so dictation isn't held up by repeated timeouts.</summary>
+    public static readonly TimeSpan RetryAfter = TimeSpan.FromSeconds(30);
+
+    public OllamaCleaner(HttpMessageHandler? handler = null, TimeProvider? clock = null)
     {
+        _clock = clock ?? TimeProvider.System;
         _http = handler is null ? new HttpClient() : new HttpClient(handler);
         _http.Timeout = Timeout.InfiniteTimeSpan; // per-call timeouts via CancellationToken
     }
 
-    public sealed record Status(bool ServerReachable, bool ModelInstalled, string? Error);
+    public sealed record Status(bool ServerReachable, bool ModelInstalled, string? Error, IReadOnlyList<string> InstalledModels);
 
     /// <summary>Checks the server is running and the model has been pulled.</summary>
     public async Task<Status> CheckAsync(CleanupSettings settings, CancellationToken ct = default)
@@ -24,15 +32,17 @@ public sealed class OllamaCleaner : IChatModel, IDisposable
         try
         {
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            cts.CancelAfter(TimeSpan.FromSeconds(3));
+            cts.CancelAfter(TimeSpan.FromSeconds(5));
             var tags = await _http.GetFromJsonAsync<TagsResponse>(Url(settings, "/api/tags"), cts.Token).ConfigureAwait(false);
+            _skipUntil = DateTimeOffset.MinValue;
+            var names = tags?.Models?.Select(m => m.Name).ToList() ?? [];
             var wanted = NormalizeTag(settings.Model);
-            var installed = tags?.Models?.Any(m => NormalizeTag(m.Name) == wanted) ?? false;
-            return new Status(true, installed, null);
+            var installed = names.Any(n => NormalizeTag(n) == wanted);
+            return new Status(true, installed, null, names);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
         {
-            return new Status(false, false, ex.Message);
+            return new Status(false, false, ex is TaskCanceledException ? "no answer within 5 seconds" : ex.Message, []);
         }
     }
 
@@ -46,29 +56,79 @@ public sealed class OllamaCleaner : IChatModel, IDisposable
             KeepAlive = settings.KeepAlive,
             Options = new() { Temperature = 0, NumPredict = 1 },
         };
-        using var response = await _http.PostAsJsonAsync(Url(settings, "/api/chat"), request, ct).ConfigureAwait(false);
+        await PostChatAsync(settings, request, ct).ConfigureAwait(false);
     }
 
     /// <summary>Returns the model's reply text (unsanitized).</summary>
     public async Task<string> CompleteAsync(CleanupSettings settings, IReadOnlyList<ChatMessage> messages, CancellationToken ct)
     {
+        var now = _clock.GetUtcNow();
+        if (now < _skipUntil)
+        {
+            throw new OllamaException($"Ollama wasn't reachable a moment ago; retrying in {(int)(_skipUntil - now).TotalSeconds + 1} s");
+        }
+
         var request = new ChatRequest
         {
             Model = settings.Model,
             Messages = messages.Select(m => new ChatMessage(m.Role, m.Content)).ToList(),
             KeepAlive = settings.KeepAlive,
-            Options = new() { Temperature = settings.Temperature },
+            // Cleaned text is never longer than what was said; cap output so a runaway reply can't stall dictation.
+            Options = new() { Temperature = settings.Temperature, NumPredict = Math.Max(64, (messages.Count > 0 ? messages[^1].Content.Length : 0) + 32) },
         };
 
+        try
+        {
+            return await PostChatAsync(settings, request, ct).ConfigureAwait(false);
+        }
+        catch (HttpRequestException)
+        {
+            // Connection refused / reset: Ollama isn't running. Don't make the next dictations wait for it.
+            _skipUntil = _clock.GetUtcNow() + RetryAfter;
+            throw;
+        }
+        catch (OllamaException ex) when (ex.Message.Contains("think", StringComparison.OrdinalIgnoreCase))
+        {
+            // Some models/Ollama versions reject the "think" option; ask again without it.
+            request.Think = null;
+            return await PostChatAsync(settings, request, ct).ConfigureAwait(false);
+        }
+    }
+
+    private async Task<string> PostChatAsync(CleanupSettings settings, ChatRequest request, CancellationToken ct)
+    {
         using var response = await _http.PostAsJsonAsync(Url(settings, "/api/chat"), request, ct).ConfigureAwait(false);
-        response.EnsureSuccessStatusCode();
+        if (!response.IsSuccessStatusCode)
+        {
+            var text = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            string? error = null;
+            try
+            {
+                error = JsonDocument.Parse(text).RootElement.GetProperty("error").GetString();
+            }
+            catch (Exception)
+            {
+                // Not Ollama's JSON error shape; fall back to the status code.
+            }
+            throw new OllamaException($"Ollama returned {(int)response.StatusCode}: {error ?? response.ReasonPhrase}");
+        }
         var body = await response.Content.ReadFromJsonAsync<ChatResponse>(ct).ConfigureAwait(false);
         return body?.Message?.Content ?? "";
     }
 
     public void Dispose() => _http.Dispose();
 
-    private static string Url(CleanupSettings s, string path) => s.OllamaUrl.TrimEnd('/') + path;
+    // "localhost" makes Windows try IPv6 (::1) first; Ollama listens on IPv4 only, and the refused attempt
+    // can cost ~2 s per connection on Windows. Go straight to 127.0.0.1.
+    internal static string Url(CleanupSettings s, string path)
+    {
+        var baseUrl = s.OllamaUrl.Trim().TrimEnd('/');
+        if (Uri.TryCreate(baseUrl, UriKind.Absolute, out var uri) && uri.IsLoopback && uri.Host == "localhost")
+        {
+            baseUrl = new UriBuilder(uri) { Host = "127.0.0.1" }.Uri.ToString().TrimEnd('/');
+        }
+        return baseUrl + path;
+    }
 
     // "qwen3:8b" and "qwen3:8b" match; "llama3.2" means "llama3.2:latest".
     internal static string NormalizeTag(string name) =>
@@ -80,7 +140,7 @@ public sealed class OllamaCleaner : IChatModel, IDisposable
         [JsonPropertyName("messages")] public List<ChatMessage> Messages { get; set; } = [];
         [JsonPropertyName("stream")] public bool Stream { get; set; }
         // Qwen3 and other "thinking" models: skip the reasoning step, we want speed.
-        [JsonPropertyName("think")] public bool Think { get; set; }
+        [JsonPropertyName("think"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public bool? Think { get; set; } = false;
         [JsonPropertyName("keep_alive")] public string KeepAlive { get; set; } = "60m";
         [JsonPropertyName("options")] public ModelOptions Options { get; set; } = new();
     }

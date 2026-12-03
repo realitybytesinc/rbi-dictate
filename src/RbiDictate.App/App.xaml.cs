@@ -83,6 +83,7 @@ public partial class App : Application
             SaveSettings();
         };
         _tray.ReloadRequested += () => _ = ReloadAsync();
+        _tray.TestCleanupRequested += () => _ = TestCleanupAsync();
         _tray.ExitRequested += Shutdown;
 
         _ = InitializeModelsAsync();
@@ -154,8 +155,17 @@ public partial class App : Application
             await Task.Run(() => _transcriber!.TranscribeAsync(new float[WhisperTranscriber.SampleRate], null));
 
             Log.Info($"Whisper model {whisper.Model} loaded on {_transcriber!.RuntimeName}");
-            _tray.SetStatus($"Ready — hold {_settings.Hotkey} to dictate");
-            _tray.Notify("rbi-dictate is ready", $"Hold {_settings.Hotkey} and talk. Tap it for hands-free. Esc cancels.");
+            _tray.SetStatus($"Ready ({_transcriber.RuntimeName}) — hold {_settings.Hotkey} to dictate");
+            if (_transcriber.IsOnCpu && whisper.UseGpu)
+            {
+                _tray.Notify("Speech is running on the CPU (slow)",
+                    "The GPU couldn't be used, so transcription will be slow. Update your NVIDIA driver, or install the CUDA 13 toolkit, then restart rbi-dictate. See the log for details.",
+                    ToolTipIcon.Warning);
+            }
+            else
+            {
+                _tray.Notify("rbi-dictate is ready", $"Hold {_settings.Hotkey} and talk. Tap it for hands-free. Esc cancels.");
+            }
         }
         catch (Exception ex)
         {
@@ -165,6 +175,10 @@ public partial class App : Application
         }
     }
 
+    /// <summary>
+    /// Checks Ollama at startup. Ollama often starts after rbi-dictate when Windows signs in, so keep trying
+    /// quietly for two minutes before warning.
+    /// </summary>
     private async Task CheckOllamaAsync()
     {
         var cleanup = _settings.Cleanup;
@@ -173,19 +187,18 @@ public partial class App : Application
             return;
         }
 
-        var status = await _ollama!.CheckAsync(cleanup);
-        if (!status.ServerReachable)
+        OllamaCleaner.Status status = await _ollama!.CheckAsync(cleanup);
+        for (var attempt = 0; !status.ServerReachable && attempt < 12; attempt++)
         {
-            Log.Info("Ollama not reachable: " + status.Error);
-            _tray!.Notify("AI cleanup is off for now",
-                "Ollama isn't running, so you'll get plain transcripts. Install it from ollama.com, then run: ollama pull " + cleanup.Model,
-                ToolTipIcon.Warning);
-            return;
+            await Task.Delay(TimeSpan.FromSeconds(10));
+            status = await _ollama.CheckAsync(cleanup);
         }
 
-        if (!status.ModelInstalled)
+        var problem = DescribeProblem(status, cleanup);
+        if (problem is not null)
         {
-            _tray!.Notify("AI cleanup model missing", $"Open a terminal and run: ollama pull {cleanup.Model}", ToolTipIcon.Warning);
+            Log.Info("Ollama check: " + problem);
+            _tray!.Notify("AI cleanup isn't available", problem + " Until then you'll get plain transcripts. Right-click the tray icon → Test AI cleanup to re-check.", ToolTipIcon.Warning);
             return;
         }
 
@@ -197,6 +210,63 @@ public partial class App : Application
         catch (Exception ex)
         {
             Log.Error("Ollama warm-up failed", ex);
+        }
+    }
+
+    private static string? DescribeProblem(OllamaCleaner.Status status, CleanupSettings cleanup)
+    {
+        if (!status.ServerReachable)
+        {
+            return $"Can't reach Ollama at {cleanup.OllamaUrl} ({status.Error}). Is Ollama installed and running (llama icon in the tray)?";
+        }
+        if (!status.ModelInstalled)
+        {
+            var installed = status.InstalledModels.Count == 0 ? "none" : string.Join(", ", status.InstalledModels);
+            return $"The model '{cleanup.Model}' isn't installed (installed: {installed}). Run: ollama pull {cleanup.Model}";
+        }
+        return null;
+    }
+
+    /// <summary>Tray menu → Test AI cleanup: runs a sample sentence through the real cleanup path and reports exactly what happened.</summary>
+    private async Task TestCleanupAsync()
+    {
+        var cleanup = _settings.Cleanup;
+        if (!cleanup.Enabled)
+        {
+            _tray!.Notify("AI cleanup is switched off", "Turn on \"AI cleanup\" in this menu first.");
+            return;
+        }
+
+        _tray!.SetStatus("Testing AI cleanup…");
+        try
+        {
+            var status = await _ollama!.CheckAsync(cleanup);
+            var problem = DescribeProblem(status, cleanup);
+            if (problem is not null)
+            {
+                Log.Info("Cleanup test: " + problem);
+                _tray.Notify("AI cleanup test failed", problem, ToolTipIcon.Error);
+                return;
+            }
+
+            const string sample = "um so this is uh a quick test of the the dictation no wait of the AI cleanup";
+            var pipeline = new TextPipeline(_ollama);
+            var testSettings = _settings;
+            var result = await Task.Run(() => pipeline.ProcessAsync(sample, false, null, testSettings));
+            Log.Info($"Cleanup test: source={result.Source} cleanup={result.CleanupMs}ms note={result.Note}");
+
+            if (result.Source == TextSource.Cleaned)
+            {
+                _tray.Notify($"AI cleanup works ({result.CleanupMs / 1000.0:0.0} s)", $"\"{result.Text}\"");
+            }
+            else
+            {
+                _tray.Notify("AI cleanup test failed", result.Note ?? result.Source.ToString(), ToolTipIcon.Error);
+            }
+        }
+        finally
+        {
+            _tray.SetStatus(_transcriber!.IsLoaded ? $"Ready — hold {_settings.Hotkey} to dictate" : "Speech model not loaded");
         }
     }
 

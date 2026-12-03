@@ -27,6 +27,7 @@ internal sealed class TrayIcon : IDisposable
     public event Action<string>? MicrophoneSelected;
     public event Action<bool>? CleanupToggled;
     public event Action? ReloadRequested;
+    public event Action? TestCleanupRequested;
     public event Action? ExitRequested;
 
     public TrayIcon()
@@ -45,6 +46,7 @@ internal sealed class TrayIcon : IDisposable
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(_micMenu);
         menu.Items.Add(_cleanupItem);
+        menu.Items.Add("Test AI cleanup", null, (_, _) => TestCleanupRequested?.Invoke());
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Edit settings…", null, (_, _) => OpenInNotepad(AppPaths.SettingsFile));
         menu.Items.Add("Reload settings", null, (_, _) => ReloadRequested?.Invoke());
@@ -73,8 +75,11 @@ internal sealed class TrayIcon : IDisposable
 
     public void SetBusy(bool busy) => _icon.Icon = busy ? _busyIcon : _idleIcon;
 
-    public void Notify(string title, string text, ToolTipIcon icon = ToolTipIcon.Info) =>
-        _icon.ShowBalloonTip(5000, title, text, icon);
+    public void Notify(string title, string text, ToolTipIcon icon = ToolTipIcon.Info)
+    {
+        // Windows truncates notification text at ~255 characters.
+        _icon.ShowBalloonTip(8000, title, text.Length > 255 ? text[..252] + "…" : text, icon);
+    }
 
     private void PopulateMicMenu()
     {
