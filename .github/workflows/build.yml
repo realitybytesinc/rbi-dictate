@@ -6,6 +6,8 @@ on:
     tags: ['v*']
   pull_request:
   workflow_dispatch:
+  release:
+    types: [published]   # creating a release on GitHub's website builds and attaches the installer
 
 permissions:
   contents: write   # needed to attach the installer to a GitHub Release on version tags
@@ -39,6 +41,30 @@ jobs:
       - name: Publish (self-contained, win-x64)
         run: dotnet publish src/RbiDictate.App -c Release -r win-x64 --self-contained true -p:Version=${{ steps.version.outputs.value }} -o publish/rbi-dictate
 
+      # ---- Code signing (Azure Artifact Signing, formerly Trusted Signing) ----
+      # Runs only when the repo variable ARTIFACT_SIGNING_ACCOUNT is set; see docs/SIGNING.md.
+      # Pull requests are never signed.
+      - name: Sign app
+        if: vars.ARTIFACT_SIGNING_ACCOUNT != '' && github.event_name != 'pull_request'
+        uses: azure/artifact-signing-action@v2
+        with:
+          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          endpoint: ${{ vars.ARTIFACT_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.ARTIFACT_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.ARTIFACT_SIGNING_PROFILE }}
+          # Only our own files; bundled Microsoft/whisper libraries keep their publishers' signatures.
+          files: |
+            ${{ github.workspace }}\publish\rbi-dictate\rbi-dictate.exe
+            ${{ github.workspace }}\publish\rbi-dictate\rbi-dictate.dll
+            ${{ github.workspace }}\publish\rbi-dictate\RbiDictate.Core.dll
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          description: rbi-dictate
+          description-url: https://github.com/realitybytesinc/rbi-dictate
+
       - name: Build installer
         shell: pwsh
         run: |
@@ -49,6 +75,33 @@ jobs:
           & $iscc /Qp "/DAppVersion=${{ steps.version.outputs.value }}" "/DSourceDir=..\publish\rbi-dictate" installer\rbi-dictate.iss
           if ($LASTEXITCODE -ne 0) { throw "Installer build failed" }
           Get-Item dist\rbi-dictate-setup.exe | Format-List Name, Length
+
+      - name: Sign installer
+        if: vars.ARTIFACT_SIGNING_ACCOUNT != '' && github.event_name != 'pull_request'
+        uses: azure/artifact-signing-action@v2
+        with:
+          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          endpoint: ${{ vars.ARTIFACT_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.ARTIFACT_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.ARTIFACT_SIGNING_PROFILE }}
+          files: ${{ github.workspace }}\dist\rbi-dictate-setup.exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          description: rbi-dictate installer
+          description-url: https://github.com/realitybytesinc/rbi-dictate
+
+      - name: Check signatures
+        if: vars.ARTIFACT_SIGNING_ACCOUNT != '' && github.event_name != 'pull_request'
+        shell: pwsh
+        run: |
+          foreach ($f in 'publish\rbi-dictate\rbi-dictate.exe', 'dist\rbi-dictate-setup.exe') {
+            $sig = Get-AuthenticodeSignature $f
+            Write-Host "$f : $($sig.Status) — $($sig.SignerCertificate.Subject)"
+            if ($sig.Status -ne 'Valid') { throw "$f is not validly signed ($($sig.Status))" }
+          }
 
       - uses: actions/upload-artifact@v4
         with:

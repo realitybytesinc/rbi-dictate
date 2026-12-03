@@ -38,7 +38,7 @@ Run **`rbi-dictate-setup.exe`** and click through (no admin rights needed). That
 - **Company defaults:** `installer/company-defaults.json` holds the starting dictionary, misheard-word fixes, snippets and per-app styles for every new user. Edit it and the next build ships it. It's only applied when someone's settings are first created; after that, their own `settings.json` wins.
 - Re-running a newer installer upgrades in place and keeps everyone's settings and downloaded models.
 - PCs need internet access on first run (ollama.com, huggingface.co, and Ollama's model registry) to download the engine and models. After that everything runs offline.
-- The installer isn't code-signed yet, so Windows SmartScreen may warn the first time (*More info → Run anyway*). Signing it with a code-signing certificate removes that.
+- Builds are code-signed with the RBI certificate once signing is configured (see [docs/SIGNING.md](docs/SIGNING.md)); until then Windows SmartScreen may warn the first time (*More info → Run anyway*).
 
 Optional, for the fastest speech on NVIDIA PCs: install the [CUDA 13 toolkit](https://developer.nvidia.com/cuda-downloads). Without it the app still uses the GPU through Vulkan.
 
