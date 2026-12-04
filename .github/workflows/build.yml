@@ -10,11 +10,23 @@ on:
     types: [published]   # creating a release on GitHub's website builds and attaches the installer
 
 permissions:
-  contents: write   # needed to attach the installer to a GitHub Release on version tags
+  contents: write   # attach the installer to GitHub Releases
+  id-token: write   # passwordless (OIDC) sign-in to Azure for code signing
+
+# Code signing: Azure Artifact Signing account "rbi-codesigning", Reality Bytes Incorporated certificate.
+# GitHub signs in as the Entra app "github-rbi-dictate-signing", which trusts only this repo's "signing"
+# environment and can only sign with this certificate profile. None of these values are secrets.
+env:
+  AZURE_TENANT_ID: fc6386e2-355e-4759-aa03-8cd563c26897
+  AZURE_CLIENT_ID: bd8f1462-83b2-4803-b694-20b459e2d0b5
+  SIGNING_ENDPOINT: https://wus2.codesigning.azure.net/
+  SIGNING_ACCOUNT: rbi-codesigning
+  SIGNING_PROFILE: WarpRMMagent
 
 jobs:
   build:
     runs-on: windows-latest
+    environment: signing
     env:
       DOTNET_NOLOGO: 1
       DOTNET_CLI_TELEMETRY_OPTOUT: 1
@@ -41,19 +53,34 @@ jobs:
       - name: Publish (self-contained, win-x64)
         run: dotnet publish src/RbiDictate.App -c Release -r win-x64 --self-contained true -p:Version=${{ steps.version.outputs.value }} -o publish/rbi-dictate
 
-      # ---- Code signing (Azure Artifact Signing, formerly Trusted Signing) ----
-      # Runs only when the repo variable ARTIFACT_SIGNING_ACCOUNT is set; see docs/SIGNING.md.
+      # ---- Code signing (Azure Artifact Signing, formerly Trusted Signing); see docs/SIGNING.md ----
       # Pull requests are never signed.
+      - name: Azure sign-in (OIDC, no secrets)
+        if: github.event_name != 'pull_request'
+        uses: azure/login@v3
+        with:
+          client-id: ${{ env.AZURE_CLIENT_ID }}
+          tenant-id: ${{ env.AZURE_TENANT_ID }}
+          allow-no-subscriptions: true
+
       - name: Sign app
-        if: vars.ARTIFACT_SIGNING_ACCOUNT != '' && github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request'
         uses: azure/artifact-signing-action@v2
         with:
-          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
-          endpoint: ${{ vars.ARTIFACT_SIGNING_ENDPOINT }}
-          signing-account-name: ${{ vars.ARTIFACT_SIGNING_ACCOUNT }}
-          certificate-profile-name: ${{ vars.ARTIFACT_SIGNING_PROFILE }}
+          # Use the Azure CLI session from the sign-in step; skip the other credential types.
+          exclude-environment-credential: true
+          exclude-workload-identity-credential: true
+          exclude-managed-identity-credential: true
+          exclude-shared-token-cache-credential: true
+          exclude-visual-studio-credential: true
+          exclude-visual-studio-code-credential: true
+          exclude-azure-cli-credential: false
+          exclude-azure-powershell-credential: true
+          exclude-azure-developer-cli-credential: true
+          exclude-interactive-browser-credential: true
+          endpoint: ${{ env.SIGNING_ENDPOINT }}
+          signing-account-name: ${{ env.SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ env.SIGNING_PROFILE }}
           # Only our own files; bundled Microsoft/whisper libraries keep their publishers' signatures.
           files: |
             ${{ github.workspace }}\publish\rbi-dictate\rbi-dictate.exe
@@ -77,15 +104,23 @@ jobs:
           Get-Item dist\rbi-dictate-setup.exe | Format-List Name, Length
 
       - name: Sign installer
-        if: vars.ARTIFACT_SIGNING_ACCOUNT != '' && github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request'
         uses: azure/artifact-signing-action@v2
         with:
-          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
-          endpoint: ${{ vars.ARTIFACT_SIGNING_ENDPOINT }}
-          signing-account-name: ${{ vars.ARTIFACT_SIGNING_ACCOUNT }}
-          certificate-profile-name: ${{ vars.ARTIFACT_SIGNING_PROFILE }}
+          # Use the Azure CLI session from the sign-in step; skip the other credential types.
+          exclude-environment-credential: true
+          exclude-workload-identity-credential: true
+          exclude-managed-identity-credential: true
+          exclude-shared-token-cache-credential: true
+          exclude-visual-studio-credential: true
+          exclude-visual-studio-code-credential: true
+          exclude-azure-cli-credential: false
+          exclude-azure-powershell-credential: true
+          exclude-azure-developer-cli-credential: true
+          exclude-interactive-browser-credential: true
+          endpoint: ${{ env.SIGNING_ENDPOINT }}
+          signing-account-name: ${{ env.SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ env.SIGNING_PROFILE }}
           files: ${{ github.workspace }}\dist\rbi-dictate-setup.exe
           file-digest: SHA256
           timestamp-rfc3161: http://timestamp.acs.microsoft.com
@@ -94,7 +129,7 @@ jobs:
           description-url: https://github.com/realitybytesinc/rbi-dictate
 
       - name: Check signatures
-        if: vars.ARTIFACT_SIGNING_ACCOUNT != '' && github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request'
         shell: pwsh
         run: |
           foreach ($f in 'publish\rbi-dictate\rbi-dictate.exe', 'dist\rbi-dictate-setup.exe') {
