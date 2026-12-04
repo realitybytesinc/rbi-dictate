@@ -2,6 +2,18 @@
 
 Private, offline voice dictation for Windows. Hold a hotkey, talk into your headset, and clean, punctuated text appears in whatever app you're using: Outlook, Teams, Word, a browser, VS Code. Speech recognition and AI cleanup both run on your own PC; nothing is sent to the internet.
 
+I built this app and released it publicly.
+
+Installer does these steps:
+- installs this little app
+- installs Ollama - local AI agent
+- give it like 10mins to download the AI model in the background (hold your mouse over the system tray icon to see download status)
+- once it's "ready" you'll get a little pop up saying it's ready to go
+
+In your system tray you will see a little microphone icon, and to use it you simply hold down CTRL + WINDOWSKEY any time you want to speak.  It will allow you to talk directly in to any app such as Outlook emails, Teams messages, or if you are coding you can talk directly to Claude Code, etc.
+
+What's awesome is, it uses a local AI model to clean up your speech, remove all the ums and ahs, and stutter words, and pastes the clean text right int to whatever app you are using at the time.  No data "leaves" your PC, so there's no security risks, which literally every other dictation app does!  🙂
+
 ## Using it
 
 | Do this | What happens |
