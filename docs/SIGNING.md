@@ -15,7 +15,7 @@ GitHub issues to each workflow run), and Azure only accepts tokens from this rep
 |---|---|
 | Entra tenant | `fc6386e2-355e-4759-aa03-8cd563c26897` |
 | App registration | `github-rbi-dictate-signing`, app ID `bd8f1462-83b2-4803-b694-20b459e2d0b5` |
-| Federated credential | issuer `https://token.actions.githubusercontent.com`, subject `repo:realitybytesinc/rbi-dictate:environment:signing` |
+| Federated credential | issuer `https://token.actions.githubusercontent.com`, subject `repo:realitybytesinc@165125466/rbi-dictate@1481558421:environment:signing` (the org uses immutable-ID subjects: owner and repo IDs, so a renamed or re-created repo doesn't inherit access) |
 | Signing account | `rbi-codesigning` (resource group `codesigning`, West US 2), endpoint `https://wus2.codesigning.azure.net/` |
 | Certificate profile | `WarpRMMagent` (public trust, Reality Bytes Incorporated), shared with the Warp RMM agent |
 | Role | **Artifact Signing Certificate Profile Signer**, scoped to that certificate profile only |
